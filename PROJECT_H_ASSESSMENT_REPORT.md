@@ -111,6 +111,7 @@ The following items are not directly referenced in static templates or are curre
 ---
 
 ## 6. Recommendations for Long-Term Robustness & Future-Proofing
+## 6. Recommendations for Long-Term Robustness & Future-Proofing
 
 1. **Move Data Backups Out of Git (High Priority) — ✅ Completed:**
    - Moved `data.json` (70 KB) and `utilitytracker_backup.json` (65 KB) out of the repository to `d:\project-h\backups\`, removed them from git tracking (`git rm --cached`), and added `data.json` alongside `*.sql` and `*_backup.json` in `.gitignore`. *(Consider encrypting or uploading `d:\project-h\backups\` to your preferred encrypted cloud storage, and scrubbing git history if this repo is ever made public.)*

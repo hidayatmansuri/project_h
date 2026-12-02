@@ -1,77 +1,634 @@
 {% extends "home.html" %}
+{% load static %}
 
-{% block title %}
-Password Generator
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/passgen.css' %}">
 {% endblock %}
 
 {% block content %}
-<div class="passgen-body ph-card">
-    <div class="passgen-left">
-        <div class="ph-heading">Requirements:</div>
-        <span class="passgen-left-req">Password length should be between 8 and 32 characters for security
-            reasons.</span>
-        <span class="passgen-left-req">Considered Special Characters: "! £ $ % ^ & * + # ~ @"</span>
-    </div>
-    <div class="passgen-right">
-        <div class="ph-heading">Password Generator</div>
+<div class="pg-app" id="pgApp"
+     data-api-url="{% url 'passgen_api_generate' %}"
+     data-qr-api-url="{% url 'passgen_api_qr' %}"
+     data-projectauth-min-length="{{ projectauth_min_length }}">
 
-        <form method="post" class="ph-form">
-            {% csrf_token %}
-            <div class="ph-label">
-                <label>Length: </label>
-                <div class="ph-space">
-                    <input class="ph-field" type="number" name="length" min="8" max="32"
-                        value="{{ length|default:12 }}">
+    <header class="pg-header pg-no-print">
+        <div class="pg-title-row">
+            <h1 class="pg-title">
+                <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+                PassGen Studio
+            </h1>
+            <span class="pg-privacy-pill">
+                <i class="fa-solid fa-lock" aria-hidden="true"></i>
+                CSPRNG &bull; Zero Storage
+            </span>
+        </div>
+        <p class="pg-subtitle">
+            Cryptographically secure passwords, memorable passphrases, word fortification, and PINs &mdash; never logged or stored.
+        </p>
+    </header>
+
+    <div class="pg-layout pg-no-print">
+        <!-- Main Column: Hero Output + Generator Controls -->
+        <div class="pg-main-col">
+            <!-- Hero Password Display -->
+            <section class="pg-card pg-hero-card" aria-label="Generated password">
+                <div class="pg-output-shell">
+                    <div class="pg-output-text" id="pgOutputText"
+                         data-raw-password="{{ password }}"
+                         aria-live="polite"
+                         role="status">
+                        {% if password %}
+                            {{ password }}
+                        {% else %}
+                            <span class="pg-output-placeholder">Click Generate to create a cryptographically secure password.</span>
+                        {% endif %}
+                    </div>
+                    <button type="button" class="pg-icon-btn" id="pgToggleMaskBtn"
+                            aria-label="Hide password" aria-pressed="false" title="Show or hide password">
+                        <i class="fa-regular fa-eye-slash" aria-hidden="true"></i>
+                    </button>
+                </div>
+
+                <!-- Strength Meter & Telemetry -->
+                <div class="pg-meter-wrap">
+                    <div class="pg-meter-track" aria-hidden="true">
+                        <div class="pg-meter-fill" id="pgMeterFill"
+                             data-tier="{{ analysis.tier|default:'weak' }}"
+                             style="width: {{ analysis.score|default:0 }}%;"></div>
+                    </div>
+                    <div class="pg-telemetry">
+                        <span class="pg-tier-badge" id="pgTierBadge" data-tier="{{ analysis.tier|default:'weak' }}">
+                            {{ analysis.label|default:"Weak" }}
+                        </span>
+                        <span class="pg-stat">
+                            <i class="fa-solid fa-bolt" aria-hidden="true"></i>
+                            Entropy: <strong id="pgEntropyStat">{{ analysis.entropy_bits|default:0 }} bits</strong>
+                        </span>
+                        <span class="pg-stat">
+                            <i class="fa-regular fa-clock" aria-hidden="true"></i>
+                            Crack time: <strong id="pgCrackStat">{{ analysis.crack_time|default:"Instant" }}</strong>
+                        </span>
+                        <span class="pg-policy-badge {% if analysis.meets_projectauth %}is-pass{% endif %}" id="pgPolicyBadge">
+                            {% if analysis.meets_projectauth %}
+                                <i class="fa-solid fa-circle-check" aria-hidden="true"></i> ProjectAuth Ready
+                            {% else %}
+                                <i class="fa-regular fa-circle" aria-hidden="true"></i> Below ProjectAuth Policy
+                            {% endif %}
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Primary Actions -->
+                <div class="pg-actions">
+                    <button type="button" class="pg-btn pg-btn-primary" id="pgCopyBtn">
+                        <i class="fa-regular fa-copy" aria-hidden="true"></i>
+                        Copy Password
+                    </button>
+                    <button type="button" class="pg-btn pg-btn-secondary" id="pgRegenBtn">
+                        <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+                        Regenerate
+                    </button>
+                    <button type="button" class="pg-btn pg-btn-secondary" id="pgBatchBtn" title="Generate 5 options at once">
+                        <i class="fa-solid fa-layer-group" aria-hidden="true"></i>
+                        Batch &times;5
+                    </button>
+                </div>
+
+                <div class="pg-utility-actions">
+                    <button type="button" class="pg-btn pg-btn-secondary pg-btn-sm" id="pgQrToggleBtn" aria-expanded="false">
+                        <i class="fa-solid fa-qrcode" aria-hidden="true"></i>
+                        QR Transfer
+                    </button>
+                    <button type="button" class="pg-btn pg-btn-secondary pg-btn-sm" id="pgPrintCardToggleBtn" aria-expanded="false">
+                        <i class="fa-solid fa-print" aria-hidden="true"></i>
+                        Recovery Card
+                    </button>
+                </div>
+
+                <div class="pg-status-bar">
+                    <span id="pgStatusText" role="status" aria-live="polite"></span>
+                    <label style="display:inline-flex;align-items:center;gap:0.4rem;cursor:pointer;color:var(--text-color);font-size:0.78rem;">
+                        <input type="checkbox" id="pgAutoClear" checked style="accent-color:var(--button-color);">
+                        Auto-clear clipboard (30s)
+                    </label>
+                </div>
+
+                <div class="pg-error-banner" id="pgErrorBanner" role="alert" {% if not error_message %}hidden{% endif %}>
+                    {{ error_message }}
+                </div>
+
+                <!-- 1-Tap Presets -->
+                <div class="pg-presets" aria-label="Quick presets">
+                    <span class="pg-presets-label">Presets:</span>
+                    <button type="button" class="pg-preset-chip" data-preset="projectauth">
+                        <i class="fa-solid fa-user-shield" aria-hidden="true"></i> ProjectAuth 16
+                    </button>
+                    <button type="button" class="pg-preset-chip" data-preset="ultra">
+                        <i class="fa-solid fa-vault" aria-hidden="true"></i> Ultra Vault 24
+                    </button>
+                    <button type="button" class="pg-preset-chip" data-preset="passphrase">
+                        <i class="fa-solid fa-book-open" aria-hidden="true"></i> Passphrase 4w
+                    </button>
+                    <button type="button" class="pg-preset-chip" data-preset="pronounceable">
+                        <i class="fa-solid fa-comment-dots" aria-hidden="true"></i> Pronounceable
+                    </button>
+                    <button type="button" class="pg-preset-chip" data-preset="readable">
+                        <i class="fa-solid fa-eye" aria-hidden="true"></i> No Ambiguous
+                    </button>
+                    <button type="button" class="pg-preset-chip" data-preset="pin6">
+                        <i class="fa-solid fa-hashtag" aria-hidden="true"></i> 6-Digit PIN
+                    </button>
+                </div>
+
+                <div class="pg-shortcuts" aria-hidden="true">
+                    <span>Shortcuts:</span>
+                    <span><kbd class="pg-kbd">R</kbd> Regenerate</span>
+                    <span><kbd class="pg-kbd">C</kbd> Copy</span>
+                </div>
+            </section>
+
+            <!-- Collapsible QR Code Transfer Panel -->
+            <section class="pg-card pg-qr-panel" id="pgQrPanel" aria-label="QR Code Transfer" hidden>
+                <h2 class="pg-card-heading">
+                    <span class="pg-card-heading-left">
+                        <i class="fa-solid fa-qrcode" aria-hidden="true"></i>
+                        QR Code Transfer
+                    </span>
+                    <button type="button" class="pg-btn pg-btn-secondary pg-btn-sm" id="pgQrCloseBtn">
+                        Clear &amp; Close
+                    </button>
+                </h2>
+                <p class="pg-help-text" style="margin-bottom:0.7rem;">
+                    Scan directly with your phone camera to transfer the generated secret or Wi-Fi credentials without typing.
+                </p>
+
+                <div class="pg-qr-mode-switch" role="group" aria-label="QR payload type">
+                    <button type="button" class="pg-preset-chip is-active" data-qr-mode="raw" id="pgQrModeRawBtn">
+                        <i class="fa-solid fa-key" aria-hidden="true"></i> Raw Password
+                    </button>
+                    <button type="button" class="pg-preset-chip" data-qr-mode="wifi" id="pgQrModeWifiBtn">
+                        <i class="fa-solid fa-wifi" aria-hidden="true"></i> Wi-Fi Network
+                    </button>
+                </div>
+
+                <div id="pgWifiFields" hidden>
+                    <div class="pg-field">
+                        <label for="pgWifiSsid">Wi-Fi Network Name (SSID)</label>
+                        <input type="text" class="pg-input" id="pgWifiSsid" maxlength="64"
+                               autocomplete="off" placeholder="e.g. HomeNetwork-5G">
+                    </div>
+                    <div class="pg-toggles-grid">
+                        <div class="pg-field" style="margin-bottom:0;">
+                            <label for="pgWifiSecurity">Security Protocol</label>
+                            <select class="pg-select" id="pgWifiSecurity">
+                                <option value="WPA" selected>WPA / WPA2 / WPA3</option>
+                                <option value="WEP">WEP (Legacy)</option>
+                                <option value="nopass">Open (No Password)</option>
+                            </select>
+                        </div>
+                        <label class="pg-toggle-item" for="pgWifiHidden" style="align-self:end;">
+                            <span class="pg-toggle-label">
+                                Hidden SSID
+                                <span class="pg-toggle-hint">Network does not broadcast</span>
+                            </span>
+                            <input type="checkbox" class="pg-toggle-input" id="pgWifiHidden">
+                        </label>
+                    </div>
+                </div>
+
+                <div class="pg-error-banner" id="pgQrError" role="alert" hidden></div>
+
+                <div style="margin-top:0.75rem;display:flex;gap:0.5rem;flex-wrap:wrap;">
+                    <button type="button" class="pg-btn pg-btn-primary pg-btn-sm" id="pgQrGenerateBtn">
+                        <i class="fa-solid fa-qrcode" aria-hidden="true"></i>
+                        Generate QR Code
+                    </button>
+                </div>
+
+                <div class="pg-qr-preview" id="pgQrOutput" hidden>
+                    <img id="pgQrImage" alt="Scannable QR code for the generated secret">
+                    <p class="pg-help-text" style="margin-top:0.5rem;color:#212A31;">
+                        Transient QR image &mdash; cleared automatically when closed or regenerated.
+                    </p>
+                </div>
+            </section>
+
+            <!-- Batch Results Card (shown on Batch x5) -->
+            <section class="pg-card pg-batch-panel" id="pgBatchPanel" {% if passwords|length <= 1 %}hidden{% endif %}>
+                <h2 class="pg-card-heading">
+                    <span class="pg-card-heading-left">
+                        <i class="fa-solid fa-layer-group" aria-hidden="true"></i>
+                        Batch Options
+                    </span>
+                </h2>
+                <ul class="pg-batch-list" id="pgBatchList">
+                    {% for item in passwords %}
+                    <li class="pg-batch-item">
+                        <span class="pg-batch-pw">{{ item }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </section>
+
+            <!-- Generator Configuration Form (Full Progressive Enhancement) -->
+            <section class="pg-card" aria-label="Password configuration">
+                <form method="post" action="{% url 'passgen' %}" id="pgForm" novalidate>
+                    {% csrf_token %}
+                    <input type="hidden" name="mode" id="pgModeInput" value="{{ mode|default:'random' }}">
+
+                    <!-- Mode Tabs -->
+                    <div class="pg-tabs" role="tablist" aria-label="Generation mode">
+                        <button type="button" class="pg-tab" role="tab"
+                                data-mode="random" aria-selected="{% if mode == 'random' or not mode %}true{% else %}false{% endif %}">
+                            <i class="fa-solid fa-shuffle" aria-hidden="true"></i> Random
+                        </button>
+                        <button type="button" class="pg-tab" role="tab"
+                                data-mode="passphrase" aria-selected="{% if mode == 'passphrase' %}true{% else %}false{% endif %}">
+                            <i class="fa-solid fa-feather-pointed" aria-hidden="true"></i> Passphrase
+                        </button>
+                        <button type="button" class="pg-tab" role="tab"
+                                data-mode="pronounceable" aria-selected="{% if mode == 'pronounceable' %}true{% else %}false{% endif %}">
+                            <i class="fa-solid fa-comment-dots" aria-hidden="true"></i> Pronounceable
+                        </button>
+                        <button type="button" class="pg-tab" role="tab"
+                                data-mode="desired" aria-selected="{% if mode == 'desired' %}true{% else %}false{% endif %}">
+                            <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Fortifier
+                        </button>
+                        <button type="button" class="pg-tab" role="tab"
+                                data-mode="pin" aria-selected="{% if mode == 'pin' %}true{% else %}false{% endif %}">
+                            <i class="fa-solid fa-table-cells" aria-hidden="true"></i> PIN
+                        </button>
+                    </div>
+
+                    <!-- Desired Word Input (Fortifier Mode) -->
+                    <div class="pg-panel" data-for-modes="desired" {% if mode != 'desired' %}hidden{% endif %}>
+                        <div class="pg-field">
+                            <label for="pgDesired">Base Word or Phrase to Fortify</label>
+                            <input type="text" class="pg-input" id="pgDesired" name="desired"
+                                   value="{{ desired }}" maxlength="64" autocomplete="off"
+                                   placeholder="e.g. mountain, coffee, galaxy">
+                            <p class="pg-help-text">
+                                Applies randomized casing, leet substitutions, and cryptographic padding up to your chosen length.
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Random & Fortifier Controls -->
+                    <div class="pg-panel" data-for-modes="random,desired" {% if mode == 'passphrase' or mode == 'pronounceable' or mode == 'pin' %}hidden{% endif %}>
+                        <div class="pg-control-group">
+                            <div class="pg-control-header">
+                                <label for="pgLengthRange">Password Length</label>
+                                <span class="pg-value-pill" id="pgLengthValue">{{ length }}</span>
+                            </div>
+                            <div class="pg-slider-row">
+                                <button type="button" class="pg-stepper-btn" id="pgLengthDec" aria-label="Decrease length">&minus;</button>
+                                <input type="range" class="pg-range" id="pgLengthRange" name="length"
+                                       min="4" max="128" value="{{ length }}">
+                                <button type="button" class="pg-stepper-btn" id="pgLengthInc" aria-label="Increase length">+</button>
+                            </div>
+                        </div>
+
+                        <div class="pg-toggles-grid">
+                            <label class="pg-toggle-item" for="pgUpper">
+                                <span class="pg-toggle-label">
+                                    Uppercase
+                                    <span class="pg-toggle-hint">A&ndash;Z</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgUpper" name="upper" {% if upper %}checked{% endif %}>
+                            </label>
+                            <label class="pg-toggle-item" for="pgLower">
+                                <span class="pg-toggle-label">
+                                    Lowercase
+                                    <span class="pg-toggle-hint">a&ndash;z</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgLower" name="lower" {% if lower %}checked{% endif %}>
+                            </label>
+                            <label class="pg-toggle-item" for="pgNumbs">
+                                <span class="pg-toggle-label">
+                                    Numbers
+                                    <span class="pg-toggle-hint">0&ndash;9</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgNumbs" name="numbs" {% if numbs %}checked{% endif %}>
+                            </label>
+                            <label class="pg-toggle-item" for="pgSymbols">
+                                <span class="pg-toggle-label">
+                                    Special Symbols
+                                    <span class="pg-toggle-hint">!@#&amp;*</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgSymbols" name="symbols" {% if symbols %}checked{% endif %}>
+                            </label>
+                            <label class="pg-toggle-item" for="pgExcludeAmbiguous">
+                                <span class="pg-toggle-label">
+                                    Exclude Ambiguous
+                                    <span class="pg-toggle-hint">Removes 0 O o 1 l I |</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgExcludeAmbiguous" name="exclude_ambiguous" {% if exclude_ambiguous %}checked{% endif %}>
+                            </label>
+                        </div>
+
+                        <div class="pg-field">
+                            <label for="pgCustomSymbols">Custom Symbol Set</label>
+                            <input type="text" class="pg-input pg-input-mono" id="pgCustomSymbols" name="custom_symbols"
+                                   value="{{ custom_symbols }}" maxlength="64" autocomplete="off">
+                            <p class="pg-help-text">
+                                Defaults to ProjectAuth-safe symbols. Edit to restrict symbols for legacy systems.
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Passphrase Controls -->
+                    <div class="pg-panel" data-for-modes="passphrase" {% if mode != 'passphrase' %}hidden{% endif %}>
+                        <div class="pg-control-group">
+                            <div class="pg-control-header">
+                                <label for="pgWordCountRange">Word Count</label>
+                                <span class="pg-value-pill" id="pgWordCountValue">{{ word_count }}</span>
+                            </div>
+                            <div class="pg-slider-row">
+                                <button type="button" class="pg-stepper-btn" id="pgWordsDec" aria-label="Decrease word count">&minus;</button>
+                                <input type="range" class="pg-range" id="pgWordCountRange" name="word_count"
+                                       min="3" max="10" value="{{ word_count }}">
+                                <button type="button" class="pg-stepper-btn" id="pgWordsInc" aria-label="Increase word count">+</button>
+                            </div>
+                        </div>
+
+                        <div class="pg-field">
+                            <label for="pgSeparator">Word Separator</label>
+                            <select class="pg-select" id="pgSeparator" name="separator">
+                                <option value="hyphen" {% if separator == 'hyphen' %}selected{% endif %}>Hyphen ( - )</option>
+                                <option value="underscore" {% if separator == 'underscore' %}selected{% endif %}>Underscore ( _ )</option>
+                                <option value="dot" {% if separator == 'dot' %}selected{% endif %}>Period ( . )</option>
+                                <option value="space" {% if separator == 'space' %}selected{% endif %}>Space ( &nbsp; )</option>
+                                <option value="none" {% if separator == 'none' %}selected{% endif %}>None (CamelCase)</option>
+                            </select>
+                        </div>
+
+                        <div class="pg-toggles-grid">
+                            <label class="pg-toggle-item" for="pgCapitalize">
+                                <span class="pg-toggle-label">
+                                    Capitalize Words
+                                    <span class="pg-toggle-hint">Title-Case Each Word</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgCapitalize" name="capitalize" {% if capitalize %}checked{% endif %}>
+                            </label>
+                            <label class="pg-toggle-item" for="pgIncludeNumber">
+                                <span class="pg-toggle-label">
+                                    Append Number
+                                    <span class="pg-toggle-hint">Adds 2-digit suffix</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgIncludeNumber" name="include_number" {% if include_number %}checked{% endif %}>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Pronounceable / Syllable Controls -->
+                    <div class="pg-panel" data-for-modes="pronounceable" {% if mode != 'pronounceable' %}hidden{% endif %}>
+                        <div class="pg-control-group">
+                            <div class="pg-control-header">
+                                <label for="pgSyllableRange">Syllable Clusters</label>
+                                <span class="pg-value-pill" id="pgSyllableValue">{{ syllable_count }}</span>
+                            </div>
+                            <div class="pg-slider-row">
+                                <button type="button" class="pg-stepper-btn" id="pgSyllablesDec" aria-label="Decrease syllable count">&minus;</button>
+                                <input type="range" class="pg-range" id="pgSyllableRange" name="syllable_count"
+                                       min="3" max="8" value="{{ syllable_count }}">
+                                <button type="button" class="pg-stepper-btn" id="pgSyllablesInc" aria-label="Increase syllable count">+</button>
+                            </div>
+                        </div>
+
+                        <div class="pg-field">
+                            <label for="pgPronounceSeparator">Cluster Separator</label>
+                            <select class="pg-select" id="pgPronounceSeparator" name="pronounceable_separator">
+                                <option value="hyphen" {% if pronounceable_separator == 'hyphen' %}selected{% endif %}>Hyphen ( - )</option>
+                                <option value="dot" {% if pronounceable_separator == 'dot' %}selected{% endif %}>Period ( . )</option>
+                                <option value="underscore" {% if pronounceable_separator == 'underscore' %}selected{% endif %}>Underscore ( _ )</option>
+                                <option value="none" {% if pronounceable_separator == 'none' %}selected{% endif %}>None</option>
+                            </select>
+                        </div>
+
+                        <div class="pg-toggles-grid">
+                            <label class="pg-toggle-item" for="pgPronounceCap">
+                                <span class="pg-toggle-label">
+                                    Capitalize Clusters
+                                    <span class="pg-toggle-hint">e.g. Bovak-Timur</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgPronounceCap" name="pronounceable_capitalize" {% if pronounceable_capitalize %}checked{% endif %}>
+                            </label>
+                            <label class="pg-toggle-item" for="pgPronounceNum">
+                                <span class="pg-toggle-label">
+                                    Append Number
+                                    <span class="pg-toggle-hint">Adds 2-digit suffix</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgPronounceNum" name="pronounceable_number" {% if pronounceable_number %}checked{% endif %}>
+                            </label>
+                            <label class="pg-toggle-item" for="pgPronounceSym">
+                                <span class="pg-toggle-label">
+                                    Append Symbol
+                                    <span class="pg-toggle-hint">Adds trailing symbol</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgPronounceSym" name="pronounceable_symbol" {% if pronounceable_symbol %}checked{% endif %}>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- PIN Controls -->
+                    <div class="pg-panel" data-for-modes="pin" {% if mode != 'pin' %}hidden{% endif %}>
+                        <div class="pg-control-group">
+                            <div class="pg-control-header">
+                                <label for="pgPinLengthRange">PIN Length</label>
+                                <span class="pg-value-pill" id="pgPinLengthValue">{{ pin_length }}</span>
+                            </div>
+                            <div class="pg-slider-row">
+                                <button type="button" class="pg-stepper-btn" id="pgPinDec" aria-label="Decrease PIN length">&minus;</button>
+                                <input type="range" class="pg-range" id="pgPinLengthRange" name="pin_length"
+                                       min="4" max="16" value="{{ pin_length }}">
+                                <button type="button" class="pg-stepper-btn" id="pgPinInc" aria-label="Increase PIN length">+</button>
+                            </div>
+                        </div>
+
+                        <div class="pg-toggles-grid">
+                            <label class="pg-toggle-item" for="pgAvoidRepeating">
+                                <span class="pg-toggle-label">
+                                    Avoid Adjacent Repeats
+                                    <span class="pg-toggle-hint">Prevents patterns like 11 or 88</span>
+                                </span>
+                                <input type="checkbox" class="pg-toggle-input" id="pgAvoidRepeating" name="avoid_repeating" {% if avoid_repeating %}checked{% endif %}>
+                            </label>
+                        </div>
+                    </div>
+
+                    <button type="submit" class="pg-btn pg-btn-primary" style="width:100%;">
+                        <i class="fa-solid fa-key" aria-hidden="true"></i>
+                        Generate Password
+                    </button>
+                </form>
+            </section>
+        </div>
+
+        <!-- Side Column: Local Strength Auditor + Session History + Project-H Integrations -->
+        <aside class="pg-side-col" aria-label="Tools and integrations">
+            <!-- Zero-Network Strength Auditor -->
+            <section class="pg-card">
+                <h2 class="pg-card-heading">
+                    <span class="pg-card-heading-left">
+                        <i class="fa-solid fa-magnifying-glass-chart" aria-hidden="true"></i>
+                        Local Strength Auditor
+                    </span>
+                </h2>
+                <p class="pg-help-text" style="margin-bottom:0.65rem;">
+                    Test any existing password right in your browser &mdash; nothing is ever sent to the server.
+                </p>
+                <div style="display:flex;gap:0.45rem;">
+                    <input type="password" class="pg-input pg-input-mono" id="pgAuditInput"
+                           placeholder="Type or paste to audit..." autocomplete="off">
+                    <button type="button" class="pg-icon-btn" id="pgAuditToggleBtn"
+                            aria-label="Show audited password" title="Show or hide">
+                        <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                    </button>
+                </div>
+
+                <div class="pg-audit-result" id="pgAuditResult" hidden>
+                    <div class="pg-meter-track" aria-hidden="true">
+                        <div class="pg-meter-fill" id="pgAuditMeterFill" data-tier="weak" style="width:0%;"></div>
+                    </div>
+                    <div class="pg-telemetry">
+                        <span class="pg-tier-badge" id="pgAuditTierBadge" data-tier="weak">Weak</span>
+                        <span class="pg-stat">Entropy: <strong id="pgAuditEntropy">0 bits</strong></span>
+                        <span class="pg-stat">Crack: <strong id="pgAuditCrack">Instant</strong></span>
+                    </div>
+                    <ul class="pg-audit-checks" id="pgAuditChecks"></ul>
+                    <div class="pg-hibp-box">
+                        <button type="button" class="pg-btn pg-btn-secondary pg-btn-sm" id="pgHibpCheckBtn">
+                            <i class="fa-solid fa-shield-virus" aria-hidden="true"></i>
+                            Check Data Breaches (k-Anonymity)
+                        </button>
+                        <p class="pg-help-text" style="margin-top:0.35rem;">
+                            Computes SHA-1 locally; only the first 5 hash chars are sent to Have I Been Pwned.
+                        </p>
+                        <div class="pg-hibp-status" id="pgHibpStatus" role="status" aria-live="polite" hidden></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- In-Memory Session History -->
+            <section class="pg-card">
+                <h2 class="pg-card-heading">
+                    <span class="pg-card-heading-left">
+                        <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>
+                        Session History
+                    </span>
+                    <button type="button" class="pg-btn pg-btn-secondary pg-btn-sm" id="pgClearHistoryBtn">
+                        Clear
+                    </button>
+                </h2>
+                <p class="pg-help-text" id="pgHistoryEmpty">
+                    Last 10 generated items appear here in RAM only and vanish when you close this tab.
+                </p>
+                <ul class="pg-history-list" id="pgHistoryList"></ul>
+            </section>
+
+            <!-- Use Across project-h -->
+            <section class="pg-card">
+                <h2 class="pg-card-heading">
+                    <span class="pg-card-heading-left">
+                        <i class="fa-solid fa-cubes" aria-hidden="true"></i>
+                        Use Across project-h
+                    </span>
+                </h2>
+                <div class="pg-integrations">
+                    <a href="{% url 'projectauth:account' %}" class="pg-integration-link">
+                        <span class="pg-integration-text">
+                            <span class="pg-integration-title">
+                                <i class="fa-solid fa-user-lock" aria-hidden="true"></i>
+                                Update Account Password
+                            </span>
+                            <span class="pg-integration-desc">
+                                Apply a ProjectAuth-ready password directly in My Account.
+                            </span>
+                        </span>
+                        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                    </a>
+                    <a href="{% url 'recipes:manage' %}" class="pg-integration-link">
+                        <span class="pg-integration-text">
+                            <span class="pg-integration-title">
+                                <i class="fa-solid fa-utensils" aria-hidden="true"></i>
+                                Recipes Management PIN
+                            </span>
+                            <span class="pg-integration-desc">
+                                Pair with the 6-Digit PIN preset for quick recipe admin access.
+                            </span>
+                        </span>
+                        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                    </a>
+                </div>
+            </section>
+        </aside>
+    </div>
+
+    <!-- Collapsible Printable Emergency Recovery Card -->
+    <section class="pg-card pg-recovery-panel" id="pgRecoveryPanel" aria-label="Emergency Recovery Card" hidden>
+        <div class="pg-no-print">
+            <h2 class="pg-card-heading">
+                <span class="pg-card-heading-left">
+                    <i class="fa-solid fa-print" aria-hidden="true"></i>
+                    Printable Emergency Recovery Card
+                </span>
+                <button type="button" class="pg-btn pg-btn-secondary pg-btn-sm" id="pgRecoveryCloseBtn">
+                    Close
+                </button>
+            </h2>
+            <p class="pg-help-text" style="margin-bottom:0.8rem;">
+                Prepare an offline paper backup for a master vault, router, or recovery batch. Nothing is uploaded or saved.
+            </p>
+            <div class="pg-toggles-grid">
+                <div class="pg-field" style="margin-bottom:0;">
+                    <label for="pgCardLabel">Account / Vault Label</label>
+                    <input type="text" class="pg-input" id="pgCardLabel" maxlength="80"
+                           placeholder="e.g. Master Vault / Home Wi-Fi">
+                </div>
+                <div class="pg-field" style="margin-bottom:0;">
+                    <label for="pgCardNotes">Recovery Notes (Optional)</label>
+                    <input type="text" class="pg-input" id="pgCardNotes" maxlength="160"
+                           placeholder="e.g. Keep in physical safe">
                 </div>
             </div>
-            {% if error_message %}
-            <div class="ph-warning"><i class="fa-solid fa-circle-exclamation"></i>
-                {{ error_message }}
+            <div style="margin-bottom:1rem;display:flex;gap:0.5rem;flex-wrap:wrap;">
+                <button type="button" class="pg-btn pg-btn-primary pg-btn-sm" id="pgPrintBtn">
+                    <i class="fa-solid fa-print" aria-hidden="true"></i>
+                    Print Recovery Card
+                </button>
             </div>
-            <br>
-            {% endif %}
-
-            <label class="ph-label">Include the Following: </label>
-            <label class="ph-label">
-                <input class="ph-checkbox" type="checkbox" name="upper" {% if upper %}checked{% endif %}> Uppercase
-            </label>
-
-            <label class="ph-label">
-                <input class="ph-checkbox" type="checkbox" name="lower" {% if lower %}checked{% endif %}> Lowercase
-            </label>
-
-            <label class="ph-label">
-                <input class="ph-checkbox" type="checkbox" name="numbs" {% if numbs %}checked{% endif %}> Numbers
-            </label>
-
-            <label class="ph-label">
-                <input class="ph-checkbox" type="checkbox" name="symbols" {% if symbols %}checked{% endif %}> Special
-                Characters
-            </label>
-
-            <label class="ph-label">Desired Password:</label>
-            <div class="ph-space">
-                <input class="ph-field" type="text" name="desired" minlength="1" maxlength="128"
-                    placeholder="Enter a word (optional)" value="{{ desired }}">
-            </div>
-            <br>
-            <button class="ph-button" type="submit">Generate</button>
-        </form>
-        {% if password %}
-        <div class="ph-label">Your Password:</div>
-        <div class="ph-space">
-            <input class="ph-field" type="text" id="password" value="{{ password }}" readonly>
-            <i class="fa-regular fa-copy ph-hover" onclick="copyPassword()"></i>
-            <span id="copyMsg" class="copy-tooltip">Copied!</span>
         </div>
-        {% endif %}
-    </div>
-    <br>
+
+        <article class="pg-print-sheet" id="pgPrintSheet">
+            <div class="pg-print-head">
+                <div>
+                    <h3 class="pg-print-title">Emergency Recovery Card</h3>
+                    <p class="pg-print-subtitle">project-h &bull; PassGen Studio</p>
+                </div>
+                <span class="pg-print-date" id="pgSheetDate"></span>
+            </div>
+            <div class="pg-print-row">
+                <span class="pg-print-key">Account / Label:</span>
+                <strong id="pgSheetLabel">Personal Vault Credential</strong>
+            </div>
+            <div class="pg-print-secrets" id="pgSheetSecrets"></div>
+            <div class="pg-print-row">
+                <span class="pg-print-key">Specifications:</span>
+                <span id="pgSheetMeta">&mdash;</span>
+            </div>
+            <div class="pg-print-row" id="pgSheetNotesRow" hidden>
+                <span class="pg-print-key">Notes:</span>
+                <span id="pgSheetNotes"></span>
+            </div>
+            <p class="pg-print-footer">
+                Store this printed card in a locked physical safe. Destroy before discarding.
+            </p>
+        </article>
+    </section>
 </div>
 {% endblock %}
 
 {% block script %}
-{% load static %}
 {{ block.super }}
-<script src="{% static 'js/copyPassword.js' %}"></script>
+<script src="{% static 'js/passgen.js' %}"></script>
 {% endblock %}

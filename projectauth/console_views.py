@@ -93,23 +93,12 @@ def ensure_access_managers_group() -> Group:
 
 def generate_strong_password(length: int = 16) -> str:
     """
-    Generates a cryptographically random password using `secrets` and the project's
-    special character set `!£$%^&*+#~@` (Section 3, 7, 8.2, 8.3).
+    Generates a cryptographically random password via passgen.services
+    (single source of truth across project-h).
     """
-    length = max(16, int(length))
-    upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
-    lower = "abcdefghijkmnopqrstuvwxyz"
-    digits = "23456789"
-    all_chars = upper + lower + digits + SPECIAL_CHARS
-    chars = [
-        secrets.choice(upper),
-        secrets.choice(lower),
-        secrets.choice(digits),
-        secrets.choice(SPECIAL_CHARS),
-    ]
-    chars.extend(secrets.choice(all_chars) for _ in range(length - len(chars)))
-    secrets.SystemRandom().shuffle(chars)
-    return "".join(chars)
+    from passgen.services import generate_projectauth_password
+
+    return generate_projectauth_password(length=length)
 
 
 def _console_denied_response(request: HttpRequest, title: str = "Admin Console") -> HttpResponse:

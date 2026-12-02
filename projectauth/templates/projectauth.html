@@ -218,6 +218,7 @@
             <div class="pa-row">
                 <label class="ph-label" for="{{ form.password.id_for_label }}">{{ form.password.label }}</label>
                 {{ form.password }}
+                <button type="button" class="ph-button pa-btn-secondary pa-suggest-pw-btn">Suggest strong password</button>
                 {% if form.password.errors %}<div class="ph-warning pa-field-error">{{ form.password.errors }}</div>{% endif %}
             </div>
             <div class="pa-row">
@@ -260,6 +261,7 @@
             <div class="pa-row">
                 <label class="ph-label" for="{{ form.password.id_for_label }}">{{ form.password.label }}</label>
                 {{ form.password }}
+                <button type="button" class="ph-button pa-btn-secondary pa-suggest-pw-btn">Suggest strong password</button>
                 {% if form.password.errors %}<div class="ph-warning pa-field-error">{{ form.password.errors }}</div>{% endif %}
             </div>
             <div class="pa-row">
@@ -281,7 +283,11 @@
             {% csrf_token %}
             <input type="hidden" name="account_action" value="change_password">
             {{ pw_form.as_p }}
-            <button type="submit" class="ph-button">Update password</button>
+            <div class="pa-row" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
+                <button type="submit" class="ph-button">Update password</button>
+                <button type="button" class="ph-button pa-btn-secondary pa-suggest-pw-btn">Suggest strong password</button>
+                <a href="{% url 'passgen' %}" class="ph-button pa-btn-secondary">Open PassGen Studio</a>
+            </div>
         </form>
 
         <h2 class="ph-subs">Change Username</h2>

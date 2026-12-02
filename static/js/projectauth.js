@@ -50,25 +50,39 @@
         return Math.min(4, score);
     }
 
+    function attachStrengthMeter(pwInput) {
+        if (!pwInput || pwInput.dataset.paMeterAttached === "1") return;
+        pwInput.dataset.paMeterAttached = "1";
+        var meter = document.createElement("div");
+        meter.className = "pa-strength";
+        meter.setAttribute("aria-hidden", "true");
+        var bar = document.createElement("div");
+        bar.className = "pa-strength-bar";
+        meter.appendChild(bar);
+        pwInput.insertAdjacentElement("afterend", meter);
+
+        pwInput.addEventListener("input", function () {
+            var s = scorePassword(pwInput.value);
+            bar.setAttribute("data-score", String(s));
+            bar.style.width = (s * 25) + "%";
+        });
+    }
+
+    function findFormPasswordTargets(btn) {
+        var form = btn.closest("form");
+        if (!form) return { pw: null, confirm: null };
+        var pw = form.querySelector('#pa-signup-password, #pa-reset-password, #pa-invite-password, input[name="new_password"], input[name="password"]');
+        var confirm = form.querySelector('#pa-signup-password-confirm, input[name="new_password_confirm"], input[name="password_confirm"]');
+        return { pw: pw, confirm: confirm };
+    }
+
     function initPasswordTools() {
         var suggestBtn = document.getElementById("paSuggestPasswordBtn");
         var pwInput = document.getElementById("pa-signup-password") || document.getElementById("pa-reset-password") || document.getElementById("pa-invite-password");
         var pwConfirm = document.getElementById("pa-signup-password-confirm");
 
         if (pwInput) {
-            var meter = document.createElement("div");
-            meter.className = "pa-strength";
-            meter.setAttribute("aria-hidden", "true");
-            var bar = document.createElement("div");
-            bar.className = "pa-strength-bar";
-            meter.appendChild(bar);
-            pwInput.insertAdjacentElement("afterend", meter);
-
-            pwInput.addEventListener("input", function () {
-                var s = scorePassword(pwInput.value);
-                bar.setAttribute("data-score", String(s));
-                bar.style.width = (s * 25) + "%";
-            });
+            attachStrengthMeter(pwInput);
         }
 
         if (suggestBtn && pwInput) {
@@ -82,6 +96,25 @@
                 pwInput.dispatchEvent(new Event("input"));
             });
         }
+
+        var extraSuggestBtns = document.querySelectorAll(".pa-suggest-pw-btn");
+        extraSuggestBtns.forEach(function (btn) {
+            var targets = findFormPasswordTargets(btn);
+            if (targets.pw) {
+                attachStrengthMeter(targets.pw);
+            }
+            btn.addEventListener("click", function () {
+                var t = findFormPasswordTargets(btn);
+                if (!t.pw) return;
+                var suggested = generateStrongPassword(16);
+                t.pw.value = suggested;
+                t.pw.type = "text";
+                if (t.confirm) {
+                    t.confirm.value = suggested;
+                }
+                t.pw.dispatchEvent(new Event("input"));
+            });
+        });
 
         var passwordFields = document.querySelectorAll('.pa-container input[type="password"]');
         passwordFields.forEach(function (field) {
